@@ -537,13 +537,14 @@ export class Overlay {
   }
 }
 
-// Engine settings worth reading at a glance (vLLM and SGLang names).
+// Engine settings worth reading at a glance (vLLM, SGLang, and Flare names).
 const CFG: [string, string, ((v: unknown) => string)?][] = [
   ['tensor_parallel_size', 'TP'], ['tp_size', 'TP'], ['data_parallel_size', 'DP'], ['dp_size', 'DP'],
-  ['max_num_seqs', 'max seqs'], ['max_running_requests', 'max running'],
-  ['max_num_batched_tokens', 'batch tokens'], ['chunked_prefill_size', 'chunked prefill'],
+  ['max_num_seqs', 'max seqs'], ['max_running_requests', 'max running'], ['max_concurrency', 'max conc'],
+  ['max_num_batched_tokens', 'batch tokens'], ['chunked_prefill_size', 'chunked prefill'], ['prefill_chunk_size', 'prefill chunk'],
   ['block_size', 'block'], ['page_size', 'page'],
   ['enable_prefix_caching', 'prefix cache', (v) => (v ? 'on' : 'off')],
+  ['prefix_caching', 'prefix cache', (v) => (v ? 'on' : 'off')],
   ['schedule_policy', 'policy'],
   ['overlap_schedule', 'overlap', (v) => (v ? 'on' : 'off')],
   ['disable_overlap_schedule', 'overlap', (v) => (v ? 'off' : 'on')],

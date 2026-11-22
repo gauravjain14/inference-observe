@@ -70,7 +70,7 @@ function primaryBench(n: Note): string | null {
 export function engineName(e?: string | null): string {
   if (!e) return 'engine';
   const k = e.toLowerCase();
-  return k === 'vllm' ? 'vLLM' : k === 'sglang' ? 'SGLang' : e;
+  return k === 'vllm' ? 'vLLM' : k === 'sglang' ? 'SGLang' : k === 'flare' ? 'Flare' : e;
 }
 
 function gpuCount(g: ExpConfig['gpus']): number | null {

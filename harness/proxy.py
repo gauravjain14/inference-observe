@@ -144,7 +144,8 @@ def _chunk_text_chars(obj: dict[str, Any]) -> tuple[int, str | None]:
 class Proxy:
     def __init__(self, upstream: str, sink: EventSink, max_inflight: int | None,
                  prefill: list[str] | None = None, decode: list[str] | None = None):
-        self.upstream = upstream.rstrip("/")
+        u = upstream.rstrip("/")
+        self.upstream = u[:-3] if u.endswith("/v1") else u
         self.sink = sink
         self.gate = Gate(max_inflight)
         self.session: ClientSession | None = None
@@ -347,10 +348,12 @@ class Proxy:
                                     usage = obj["usage"]
                                     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
                                     # the first usage gives the prompt size; some streams (SGLang
-                                    # /v1/completions) add the cached count only in the final usage
-                                    if not seen_usage or (not stats_sent and cached is not None):
+                                    # /v1/completions) add the cached count only in the final usage, and
+                                    # Flare reports cached_tokens: 0 until the real count arrives, so a
+                                    # zero must not lock the stats in: re-emit once a positive count appears
+                                    if not seen_usage or (not stats_sent and cached):
                                         seen_usage = True
-                                        stats_sent = cached is not None
+                                        stats_sent = bool(cached)
                                         self.sink.emit("req.prefill_stats", rid=rid,
                                                        prompt_tokens=usage.get("prompt_tokens"),
                                                        cached_tokens=cached, t_ms=(now_ns() - t0) / 1e6)

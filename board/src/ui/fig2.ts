@@ -59,16 +59,18 @@ export class Fig2 {
   }
 
   update(now: number, follow: string | null): void {
-    if (now - this.last < 500) return;
+    if (now - this.last < 200) return;
     this.last = now;
     const pts: { rid: string; cls: string; x: number; y: number; live: boolean }[] = [];
-    for (const r of this.store.recent) if (now - r.at < WINDOW_MS) pts.push({ rid: r.rid, cls: r.cls, x: r.prompt, y: Math.max(1, r.output), live: false });
     for (const r of this.store.reqs.values()) {
-      if (r.phase !== 'decode' || r.chunks < 1) continue;
+      if (r.phase !== 'prefill' && r.phase !== 'decode') continue;
       const p = r.promptTokens ?? (r.promptChars ? r.promptChars / 3.8 : null);
-      if (p) pts.push({ rid: r.rid, cls: trafficClass(r), x: p, y: r.chunks, live: true });
+      if (p) pts.push({ rid: r.rid, cls: trafficClass(r), x: p, y: Math.max(1, r.chunks), live: true });
     }
-    const classes = [...new Set(pts.map((p) => p.cls))].sort();
+    const done: { rid: string; cls: string; x: number; y: number; live: boolean }[] = [];
+    for (const r of this.store.recent) if (now - r.at < WINDOW_MS) done.push({ rid: r.rid, cls: r.cls, x: r.prompt, y: Math.max(1, r.output), live: false });
+    const allPts = [...done, ...pts];
+    const classes = [...new Set(allPts.map((p) => p.cls))].sort();
     const ticks = (vals: number[], f: (v: number) => number, axis: 'x' | 'y') =>
       vals
         .map((v) =>
@@ -77,12 +79,12 @@ export class Fig2 {
             : `<line x1="${PAD.l - 3}" y1="${f(v)}" x2="${PAD.l}" y2="${f(v)}"/><text x="${PAD.l - 5}" y="${f(v) + 3}" class="tk end">${v >= 1000 ? `${v / 1000}k` : v}</text>`,
         )
         .join('');
-    const dots = pts
+    const dots = allPts
       .map((p) => {
         const c = inkCss(classInk(p.cls), p.live ? 1 : 0.9);
         const on = p.rid === follow;
         const edge = inkCss(classInk(p.cls).map((v) => v * 0.6) as unknown as [number, number, number], 1);
-        return `<circle data-rid="${esc(p.rid)}" cx="${lx(p.x).toFixed(1)}" cy="${ly(p.y).toFixed(1)}" r="${on ? 4.8 : p.live ? 3.4 : 2.9}" fill="${p.live ? 'none' : c}" stroke="${on ? '#5e0418' : edge}" stroke-width="${on ? 1.8 : p.live ? 1.4 : 0.9}"><title>${esc(displayRid(p.rid))} · ${esc(classLabel(p.cls))} · ${fmtInt(p.x)} prompt → ${fmtInt(p.y)} output${p.live ? ' (so far)' : ''}</title></circle>`;
+        return `<circle data-rid="${esc(p.rid)}" cx="${lx(p.x).toFixed(1)}" cy="${ly(p.y).toFixed(1)}" r="${on ? 4.8 : p.live ? 4.2 : 2.9}" fill="${p.live ? 'rgba(246,242,233,0.8)' : c}" stroke="${on ? '#5e0418' : p.live ? c : edge}" stroke-width="${on ? 1.8 : p.live ? 1.8 : 0.9}"><title>${esc(displayRid(p.rid))} · ${esc(classLabel(p.cls))} · ${fmtInt(p.x)} prompt → ${fmtInt(p.y)} output${p.live ? ' (so far)' : ''}</title></circle>`;
       })
       .join('');
     // diagonal: output = prompt
@@ -99,6 +101,6 @@ export class Fig2 {
         <text x="11" y="${(PAD.t + H - PAD.b) / 2}" class="ax" transform="rotate(-90 11 ${(PAD.t + H - PAD.b) / 2})">output tokens →</text>
         ${dots}
       </svg>
-      <div class="cls">${classes.map((c) => `<span><i style="background:${inkCss(classInk(c))}"></i>${esc(classLabel(c))}</span>`).join('')}${pts.length ? '' : '<em>no finished requests yet</em>'}<span class="hint">○ live · ● done · hover to follow</span></div>`;
+      <div class="cls">${classes.map((c) => `<span><i style="background:${inkCss(classInk(c))}"></i>${esc(classLabel(c))}</span>`).join('')}${allPts.length ? '' : '<em>no finished requests yet</em>'}<span class="hint">○ live · ● done · hover to follow</span></div>`;
   }
 }

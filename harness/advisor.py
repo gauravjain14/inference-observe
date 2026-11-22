@@ -70,16 +70,22 @@ Detector = Callable[[State], Note | None]
 
 # The same knob under each engine's flag name (None: no equivalent, so no experiment is proposed).
 FLAGS: dict[str, dict[str, Callable[[Any], list[str]] | None]] = {
-    "max_seqs": {"vllm": lambda v: ["--max-num-seqs", str(v)], "sglang": lambda v: ["--max-running-requests", str(v)]},
+    "max_seqs": {"vllm": lambda v: ["--max-num-seqs", str(v)],
+                 "sglang": lambda v: ["--max-running-requests", str(v)],
+                 "flare": lambda v: ["--max-concurrency", str(v)]},
     "token_budget": {"vllm": lambda v: ["--max-num-batched-tokens", str(v)],
-                     "sglang": lambda v: ["--chunked-prefill-size", str(v)]},
-    "kv_fp8": {"vllm": lambda v: ["--kv-cache-dtype", "fp8"], "sglang": lambda v: ["--kv-cache-dtype", "fp8_e5m2"]},
-    "api_servers": {"vllm": lambda v: ["--api-server-count", str(v)], "sglang": None},
-    "prefix_cache": {"vllm": lambda v: ["--enable-prefix-caching"], "sglang": None},  # on by default in SGLang
-    "eplb": {"vllm": lambda v: ["--enable-eplb"], "sglang": lambda v: ["--enable-eplb"]},
+                     "sglang": lambda v: ["--chunked-prefill-size", str(v)],
+                     "flare": lambda v: ["--prefill-chunk-size", str(v)]},
+    "kv_fp8": {"vllm": lambda v: ["--kv-cache-dtype", "fp8"],
+               "sglang": lambda v: ["--kv-cache-dtype", "fp8_e5m2"],
+               "flare": None},
+    "api_servers": {"vllm": lambda v: ["--api-server-count", str(v)], "sglang": None, "flare": None},
+    "prefix_cache": {"vllm": lambda v: ["--enable-prefix-caching"], "sglang": None, "flare": None},  # on by default in SGLang/Flare
+    "eplb": {"vllm": lambda v: ["--enable-eplb"], "sglang": lambda v: ["--enable-eplb"], "flare": None},
 }
-CONFIG_KEYS = {"max_seqs": {"vllm": "max_num_seqs", "sglang": "max_running_requests"},
-               "token_budget": {"vllm": "max_num_batched_tokens", "sglang": "chunked_prefill_size"}}
+CONFIG_KEYS = {"max_seqs": {"vllm": "max_num_seqs", "sglang": "max_running_requests", "flare": "max_concurrency"},
+               "token_budget": {"vllm": "max_num_batched_tokens", "sglang": "chunked_prefill_size",
+                                "flare": "prefill_chunk_size"}}
 
 
 def engine_of(s: "State") -> str:
@@ -368,8 +374,10 @@ class Advisor:
             if note:
                 note = {"id": nid, "status": note.pop("status", "proposed"), "detector": name,
                         "engine": self.s.hello.get("engine"), "config_snapshot": {
-                            k: cfg.get(k) for k in ("max_num_seqs", "max_num_batched_tokens", "block_size",
-                                                    "kv_cache_dtype", "prefix_caching", "tp", "dp")}, **note}
+                            k: cfg.get(k) for k in ("max_num_seqs", "max_num_batched_tokens", "max_concurrency",
+                                                    "prefill_chunk_size", "block_size", "page_size",
+                                                    "kv_cache_dtype", "prefix_caching", "tp", "dp")
+                            if cfg.get(k) is not None}, **note}
                 if self.posted.get(nid) != note["title"]:
                     self.post(note)
                     self.posted[nid] = note["title"]

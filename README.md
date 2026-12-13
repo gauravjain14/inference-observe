@@ -1,7 +1,7 @@
 # inference-observe
 
 See inside your LLM inference engine while it runs. inference-observe streams every request, scheduler
-step and KV-cache block from **SGLang** or **vLLM** to a dashboard in your browser.
+step and KV-cache block from **SGLang**, **vLLM**, or **Flare** to a dashboard in your browser.
 
 **[Watch it live →](https://gauravjain14.github.io/inference-observe/)** SGLang on one RTX 4060 Ti, serving
 GitHub Copilot coding-agent sessions replayed from the public production traces (June 2026).
@@ -20,7 +20,7 @@ your app ──► proxy :18000 ──► SGLang or vLLM, with the tap
 ```
 
 - **The tap** is a plugin the engine loads by itself. It reports every scheduler step, the KV cache and
-  prefix-cache hits.
+  prefix-cache hits. Flare needs no tap: the collector polls its Prometheus metrics instead.
 - **The proxy** sits in front of the engine's OpenAI-compatible API and times every request.
 - **The collector** merges both with GPU telemetry, streams them to the dashboard and records them to disk.
 
@@ -98,6 +98,40 @@ Tested with vLLM 0.32 and 0.34. The same five steps, with vLLM's commands:
    ```
 
 4. Start the dashboard and send requests to the proxy, as in steps 4 and 5 for SGLang.
+
+## Hook it up to Flare
+
+[Flare (Hyperflare)](https://github.com/NVIDIA/hyperflare-inference) is a native Rust runtime (Helios)
+with built-in Prometheus metrics (`/metrics`) and serving metadata (`/v1/models`), so no in-process
+Python tap is needed.
+
+1. Start Flare as usual (`flare run <core> --port 8000`), on port 8000.
+
+2. Start the proxy and the collector pointing at your Flare server. `--late-cached-tokens` tells the
+   proxy that Flare streams `cached_tokens: 0` before the real count. If the collector is running on a
+   different machine than the GPUs, pass `--gpus ""`.
+
+   ```bash
+   io-proxy --upstream http://127.0.0.1:8000 --late-cached-tokens &
+   io-collector --engine flare --engine-url http://127.0.0.1:8000 --gpus 0 --out runs/live &
+   ```
+
+3. Start the board and send requests to the proxy, as in steps 4 and 5 for SGLang. The collector
+   auto-discovers the loaded model and serving config (`max_concurrency`, `prefill_chunk_size`,
+   `page_size`) from `/v1/models` and `/metrics`, and streams live KV usage, token throughput,
+   graph launch rate, prefix-cache hit rate, preemptions, and speculative-decoding acceptance.
+
+### What each engine reports
+
+| | SGLang | vLLM | Flare |
+|---|---|---|---|
+| Per step: prefill and decode work, running, waiting, KV usage | yes | yes | aggregated (metrics) |
+| Per step: which requests were in the batch | yes | no | no |
+| Per request: queue, prefill and decode time, cached tokens | yes | yes | proxy + cached tokens |
+| Prefix-cache lookups and hits | yes | yes | yes |
+| Speculative decoding drafts and acceptance | yes | yes | yes |
+| KV memory map | yes | no | no |
+| Expert routing | yes, with the sampler | no | no |
 
 ## No GPU? Replay a recording
 

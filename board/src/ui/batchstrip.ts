@@ -119,9 +119,11 @@ export class BatchStrip {
       .slice(0, 12)
       .map(([rid, ph, tok]) => `<tr><td>${esc(displayRid(rid))}</td><td class="${ph === 'p' ? 'p' : 'd'}">${ph === 'p' ? 'prefill' : 'decode'}</td><td>${fmtInt(tok)}</td></tr>`)
       .join('');
+    const tail = b.reqs.length
+      ? `<table>${list}</table>${b.reqs.length > 12 ? `<i>+${b.reqs.length - 12} more · click to mark them all on the plate</i>` : '<i>click to mark them on the plate</i>'}`
+      : '';
     this.tip.innerHTML = `<b>step ${fmtInt(b.seq)}</b> · ${ago.toFixed(2)} s ago${b.dur != null ? ` · ${b.dur.toFixed(1)} ms ${tag('m')}` : ''}<br>
-      ${b.pReq} prefill (${fmtInt(b.pTok)} tok) · ${b.dReq} decoding${b.truncated ? ' · list truncated' : ''}
-      <table>${list}</table>${b.reqs.length > 12 ? `<i>+${b.reqs.length - 12} more · click to mark them all on the plate</i>` : '<i>click to mark them on the plate</i>'}`;
+      ${b.pReq} prefill (${fmtInt(b.pTok)} tok) · ${b.dReq} decoding${b.truncated ? ' · list truncated' : ''}${tail}`;
     this.tip.style.display = 'block';
     const r = this.cv.getBoundingClientRect();
     this.tip.style.left = `${Math.min(this.W - 230, Math.max(0, e.clientX - r.left - 110))}px`;
@@ -165,7 +167,7 @@ export class BatchStrip {
       this.cols.push({ x0, x1: x0 + w, b });
       const hp = (b.pTok / maxP) * this.UP;
       const hd = (b.dReq / maxD) * this.DOWN;
-      if (detail) {
+      if (detail && b.reqs.length) {
         // stacked by request
         let y = this.MID;
         for (const [, ph, tok] of b.reqs) {

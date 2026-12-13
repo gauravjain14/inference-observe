@@ -597,6 +597,8 @@ export class Store {
     const at = this.evAt(now, tms); // when the step ran: steps can arrive in batches
     this.lastStep = s;
     const bt = (s as unknown as { batch?: { reqs?: [string, string, number][]; truncated?: boolean } }).batch;
+    const seq = s.step ?? (s as unknown as { seq?: number }).seq ?? 0;
+    const dur = s.iter?.elapsed_ms ?? s.dur_ms ?? null;
     if (bt?.reqs) {
       let pTok = 0;
       let pReq = 0;
@@ -608,7 +610,21 @@ export class Store {
         } else dReq++;
         this.stepHits.set(rid, (this.stepHits.get(rid) ?? 0) + 1);
       }
-      this.batches.push({ t: at, seq: s.step ?? (s as unknown as { seq?: number }).seq ?? 0, dur: s.iter?.elapsed_ms ?? s.dur_ms ?? null, reqs: bt.reqs, truncated: !!bt.truncated, pTok, pReq, dReq });
+      this.batches.push({ t: at, seq, dur, reqs: bt.reqs, truncated: !!bt.truncated, pTok, pReq, dReq });
+    } else if (s.iter && !s.iter.dummy) {
+      // No per-request batch (e.g. Flare's aggregated steps): draw the step from its totals alone.
+      this.batches.push({
+        t: at,
+        seq,
+        dur,
+        reqs: [],
+        truncated: false,
+        pTok: s.iter.ctx_tokens ?? 0,
+        pReq: s.iter.ctx_reqs ?? 0,
+        dReq: s.iter.gen_reqs ?? 0,
+      });
+    }
+    if (bt?.reqs || (s.iter && !s.iter.dummy)) {
       this.batchAt = now;
       while (this.batches.length && now - this.batches[0].t > 12_000) this.batches.shift();
       if (this.batches.length > 5000) this.batches.splice(0, this.batches.length - 5000);

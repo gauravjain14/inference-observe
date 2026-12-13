@@ -191,6 +191,7 @@ interface Body {
   rx: number;
   ry: number;
   shown: number; // smoothed fill fraction
+  untrackedSince: number | null; // scene time the engine first reported more running requests than the plate shows
 }
 
 /** Blocks that outlive their request: reusable by the prefix cache until evicted. */
@@ -309,6 +310,7 @@ function promptTokens(r: Req): number {
 
 const TMP = { x: 0, y: 0, nx: 0, ny: 0 };
 const MAX_SPARKS = 9000;
+const UNTRACKED_HOLD_S = 1.5; // how long the engine must report unproxied running requests before they are drawn
 
 export class Scene {
   L!: Layout;
@@ -385,7 +387,7 @@ export class Scene {
     this.pd = pre.length > 0 && rest.some((i) => i.role === 'decode');
     const mk = (i: Instance | undefined, cx: number, cy: number, rx: number, ry: number): Body => {
       const name = i?.name ?? 'engine';
-      const b: Body = { name, role: String(i?.role ?? 'engine'), url: normUrl(i?.url), cap: this.store.kvCapacity(i?.name), dpb0: 1, dpb: 1, sp: 1, cx, cy, rx, ry, shown: old.get(name) ?? 0 };
+      const b: Body = { name, role: String(i?.role ?? 'engine'), url: normUrl(i?.url), cap: this.store.kvCapacity(i?.name), dpb0: 1, dpb: 1, sp: 1, cx, cy, rx, ry, shown: old.get(name) ?? 0, untrackedSince: null };
       this.scaleBody(b);
       return b;
     };
@@ -1349,13 +1351,15 @@ export class Scene {
     if (this.pd) this.drawBridge(d);
     this.mapCentroid.clear();
     this.bodies.forEach((b, bi) => {
-      const own = inst.get(b.name)?.kv_usage;
+      const ownInst = inst.get(b.name);
+      const own = ownInst?.kv_usage;
       const usage = kvLive ? (own ?? (this.bodies.length === 1 ? global : null)) : null;
+      const instRunning = ownInst?.running ?? (this.bodies.length === 1 ? this.store.engine?.running ?? null : null);
       if (this.memMap) {
-        this.drawCapacity(d, b, bi, null === usage ? null : 0); // rim only
+        this.drawCapacity(d, b, bi, null === usage ? null : 0, null); // rim only
         this.drawMemMap(d, bi, now);
       } else {
-        this.drawCapacity(d, b, bi, usage);
+        this.drawCapacity(d, b, bi, usage, instRunning);
         this.drawMapCached(d, b, bi);
       }
     });
@@ -1367,7 +1371,7 @@ export class Scene {
   }
 
   /** The KV cache at true scale: a faint rim is 100%; used blocks not owned by a visible request fill from the centre. */
-  private drawCapacity(d: Dots, b: Body, bi: number, usage: number | null): void {
+  private drawCapacity(d: Dots, b: Body, bi: number, usage: number | null, instRunning: number | null): void {
     const w = this.wash!;
     const rim = Math.floor(300 * Math.sqrt((b.rx * b.ry) / (this.L.kv.rx * this.L.kv.ry)));
     for (let i = 0; i < rim; i++) {
@@ -1381,14 +1385,59 @@ export class Scene {
     for (let i = 0; i < w.x.length; i += 9) d.add(b.cx + w.x[i] * b.rx, b.cy + w.y[i] * b.ry, 1.15, INK.ultraPale, 0.12);
     // used blocks the engine reports beyond what visible colonies account for
     let attributed = 0;
-    for (const e of this.ents.values()) if (e.patch && e.body === bi && !e.cachedOut) attributed += e.blocks - e.shared;
+    let trackedRunning = 0;
+    for (const e of this.ents.values()) {
+      if (e.patch && e.body === bi && !e.cachedOut) {
+        attributed += e.blocks - e.shared;
+        if (e.req.phase === 'decode' || e.req.phase === 'prefill') trackedRunning++;
+      }
+    }
     for (const f of this.famCores.values()) if (f.body === bi) attributed += f.blocks;
     const used = usage * b.cap.blocks;
     const extra = Math.max(0, used - attributed);
     b.shown = lerp(b.shown, extra * b.dpb, 0.08);
+    const untracked = Math.max(0, Math.round(instRunning ?? 0) - trackedRunning);
+    // The engine's running count arrives on ticks (0.1-0.5 s) while proxy events land at once, so the two
+    // disagree briefly around every admission and completion: only a gap that persists is unproxied work.
+    if (untracked === 0) b.untrackedSince = null;
+    else b.untrackedSince ??= this.t;
+    if (untracked > 0 && this.t - (b.untrackedSince ?? this.t) >= UNTRACKED_HOLD_S) {
+      // Engine reports running requests that bypassed the proxy: draw one colony per untracked request,
+      // dividing the unattributed KV evenly among them so live engine activity is visible on the plate.
+      const count = Math.min(untracked, 64);
+      const perDots = Math.min(2500, Math.max(12, Math.round(b.shown / count)));
+      const sps = this.store.engine?.steps_per_s ?? 0;
+      const shimmer = sps > 0.2 ? clamp(Math.log10(1 + sps) / 2, 0.25, 0.9) : 0;
+      const dim = this.follow ? 0.45 : 1;
+      for (let i = 0; i < count; i++) {
+        const seed = 700 + bi * 97 + i * 31;
+        const rr = count === 1 ? 0 : Math.sqrt((i + 0.5) / count) * 0.6;
+        const ang = i * 2.399963 + 0.4;
+        const cx = b.cx + Math.cos(ang) * rr * b.rx;
+        const cy = b.cy + Math.sin(ang) * rr * b.ry;
+        this.sunflower(d, cx, cy, perDots, b.sp, seed, 0, perDots, INK.ultra, 0.85 * dim, 2.3);
+        // subtle dashed rim marks an unproxied (engine-only) running request
+        const R = Math.max(b.sp * Math.sqrt(perDots) + 3, 8);
+        const rimDots = Math.max(16, Math.floor(R * 1.4));
+        for (let k = 0; k < rimDots; k += 2) {
+          const a = (k / rimDots) * Math.PI * 2;
+          d.add(cx + Math.cos(a) * R, cy + Math.sin(a) * R, 1.5, INK.ultraDeep, 0.55 * dim);
+        }
+        if (shimmer > 0) {
+          const rot = (seed % 628) / 100;
+          for (let k = 0; k < perDots; k += 5) {
+            const pulse = 0.5 + 0.5 * Math.sin(this.t * 8 + k * 0.7 + seed);
+            const rho = b.sp * Math.sqrt(k + 0.5);
+            const th = k * 2.399963 + rot;
+            d.add(cx + Math.cos(th) * rho, cy + Math.sin(th) * rho, 1.9, [214, 224, 250], 0.5 * shimmer * pulse * dim);
+          }
+        }
+      }
+      return;
+    }
     const n = Math.min(w.x.length, Math.floor(b.shown));
     const scale = Math.sqrt(n / w.x.length);
-    for (let i = 0; i < n; i++) d.add(b.cx + w.x[i] * b.rx * scale * 1.0, b.cy + w.y[i] * b.ry * scale, w.sz[i] * 0.9, INK.ultra, 0.75);
+    for (let i = 0; i < n; i++) d.add(b.cx + w.x[i] * b.rx * scale * 1.0, b.cy + w.y[i] * b.ry * scale, w.sz[i] * 0.9, INK.ultra, 0.42);
   }
 
   private sunflower(d: Dots, x: number, y: number, n: number, sp: number, seed: number, from: number, to: number, ink: Ink, alpha: number, size = 2.3): void {
@@ -1688,6 +1737,18 @@ export class Scene {
           d.add(e.px + Math.cos(th) * rho, e.py + Math.sin(th) * rho, 1.9, [214, 224, 250], 0.55 * g * w * a);
         }
       }
+    }
+    // On very large KV pools (e.g. multi-million-token caches), a short request's true-to-scale
+    // colony can be only a few pixels wide; draw a subtle ring so active requests stay visible.
+    if ((e.req.phase === 'decode' || e.req.phase === 'prefill') && e.pr < 8) {
+      const R = Math.max(e.pr + 2.5, 6.5);
+      const ringInk = classInk(trafficClass(e.req));
+      const n = 18;
+      for (let k = 0; k < n; k++) {
+        const ang = (k / n) * Math.PI * 2;
+        d.add(e.px + Math.cos(ang) * R, e.py + Math.sin(ang) * R, 2.0, ringInk, 0.92 * a);
+      }
+      d.add(e.px, e.py, 3.2, INK.ultraDeep, 0.95 * a);
     }
     // hit / miss ring
     if (e.flash) {

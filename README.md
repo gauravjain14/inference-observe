@@ -107,11 +107,12 @@ Python tap is needed.
 
 1. Start Flare as usual (`flare run <core> --port 8000`), on port 8000.
 
-2. Start the proxy and the collector pointing at your Flare server. If the collector is running on a
+2. Start the proxy and the collector pointing at your Flare server. `--late-cached-tokens` tells the
+   proxy that Flare streams `cached_tokens: 0` before the real count. If the collector is running on a
    different machine than the GPUs, pass `--gpus ""`.
 
    ```bash
-   io-proxy --upstream http://127.0.0.1:8000 &
+   io-proxy --upstream http://127.0.0.1:8000 --late-cached-tokens &
    io-collector --engine flare --engine-url http://127.0.0.1:8000 --gpus 0 --out runs/live &
    ```
 

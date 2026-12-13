@@ -155,6 +155,8 @@ class Proxy:
         self.decode = [u.rstrip("/") for u in decode or []]
         self._rr = {"p": 0, "d": 0}
         self.rid_in_body = False
+        # Flare streams cached_tokens: 0 until the real count arrives: hold an early 0 as unknown
+        self.late_cached = False
         self.open: set[str] = set()  # requests between req.arrive and their end event
         sink.on_publish = self._track
         # Independent replicas: route each request to the replica with the fewest in flight.
@@ -334,6 +336,7 @@ class Proxy:
             first_seen = False
             seen_usage = False
             stats_sent = False
+            held_zero = False  # late_cached: a 0 seen but not sent, sent at the end if nothing better comes
             try:
                 async for data in up.content.iter_any():
                     await resp.write(data)
@@ -347,13 +350,16 @@ class Proxy:
                                 if obj.get("usage"):
                                     usage = obj["usage"]
                                     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+                                    # Flare (late_cached) reports 0 before the real count: treat it as not
+                                    # reported yet, or the board would count a miss and then a hit
+                                    if self.late_cached and cached == 0 and not stats_sent:
+                                        held_zero = True
+                                        cached = None
                                     # the first usage gives the prompt size; some streams (SGLang
-                                    # /v1/completions) add the cached count only in the final usage, and
-                                    # Flare reports cached_tokens: 0 until the real count arrives, so a
-                                    # zero must not lock the stats in: re-emit once a positive count appears
-                                    if not seen_usage or (not stats_sent and cached):
+                                    # /v1/completions) add the cached count only in the final usage
+                                    if not seen_usage or (not stats_sent and cached is not None):
                                         seen_usage = True
-                                        stats_sent = bool(cached)
+                                        stats_sent = cached is not None
                                         self.sink.emit("req.prefill_stats", rid=rid,
                                                        prompt_tokens=usage.get("prompt_tokens"),
                                                        cached_tokens=cached, t_ms=(now_ns() - t0) / 1e6)
@@ -380,6 +386,9 @@ class Proxy:
                             last_emit = now
                 if pending:
                     self.sink.emit("req.chunk", rid=rid, i=n_tokens - pending, n=pending)
+                if held_zero and not stats_sent:  # the 0 was real: a cache miss
+                    self.sink.emit("req.prefill_stats", rid=rid, prompt_tokens=(usage or {}).get("prompt_tokens"),
+                                   cached_tokens=0, t_ms=(now_ns() - t0) / 1e6)
                 await resp.write_eof()
             except ConnectionResetError:
                 self.sink.emit("req.cancel", rid=rid, stage="streaming", n_chunks=n_chunks)
@@ -481,6 +490,8 @@ def main() -> None:
     ap.add_argument("--pd-prefill", default="", help="comma-separated prefill instance URLs (enables P/D routing)")
     ap.add_argument("--pd-decode", default="", help="comma-separated decode instance URLs")
     ap.add_argument("--rid-in-body", action="store_true", help="also send the request id as body.rid (SGLang)")
+    ap.add_argument("--late-cached-tokens", action="store_true",
+                    help="the engine streams cached_tokens: 0 until the real count arrives (Flare)")
     ap.add_argument("--replicas", default="", help="comma-separated independent replica URLs (least-inflight routing)")
     args = ap.parse_args()
     if args.events:
@@ -490,6 +501,7 @@ def main() -> None:
     sse.install_uvloop()
     app = build_app(args.upstream, args.events, args.max_inflight, prefill, decode)
     app["proxy"].rid_in_body = args.rid_in_body
+    app["proxy"].late_cached = args.late_cached_tokens
     if args.replicas:
         app["proxy"].set_replicas([u for u in args.replicas.split(",") if u])
     web.run_app(app, host=args.host, port=args.port, print=None, shutdown_timeout=5.0)  # then streams are cut

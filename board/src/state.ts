@@ -623,6 +623,8 @@ export class Store {
         pReq: s.iter.ctx_reqs ?? 0,
         dReq: s.iter.gen_reqs ?? 0,
       });
+    }
+    if (bt?.reqs || (s.iter && !s.iter.dummy)) {
       this.batchAt = now;
       while (this.batches.length && now - this.batches[0].t > 12_000) this.batches.shift();
       if (this.batches.length > 5000) this.batches.splice(0, this.batches.length - 5000);

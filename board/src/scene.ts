@@ -191,6 +191,7 @@ interface Body {
   rx: number;
   ry: number;
   shown: number; // smoothed fill fraction
+  untrackedSince: number | null; // scene time the engine first reported more running requests than the plate shows
 }
 
 /** Blocks that outlive their request: reusable by the prefix cache until evicted. */
@@ -309,6 +310,7 @@ function promptTokens(r: Req): number {
 
 const TMP = { x: 0, y: 0, nx: 0, ny: 0 };
 const MAX_SPARKS = 9000;
+const UNTRACKED_HOLD_S = 1.5; // how long the engine must report unproxied running requests before they are drawn
 
 export class Scene {
   L!: Layout;
@@ -385,7 +387,7 @@ export class Scene {
     this.pd = pre.length > 0 && rest.some((i) => i.role === 'decode');
     const mk = (i: Instance | undefined, cx: number, cy: number, rx: number, ry: number): Body => {
       const name = i?.name ?? 'engine';
-      const b: Body = { name, role: String(i?.role ?? 'engine'), url: normUrl(i?.url), cap: this.store.kvCapacity(i?.name), dpb0: 1, dpb: 1, sp: 1, cx, cy, rx, ry, shown: old.get(name) ?? 0 };
+      const b: Body = { name, role: String(i?.role ?? 'engine'), url: normUrl(i?.url), cap: this.store.kvCapacity(i?.name), dpb0: 1, dpb: 1, sp: 1, cx, cy, rx, ry, shown: old.get(name) ?? 0, untrackedSince: null };
       this.scaleBody(b);
       return b;
     };
@@ -1395,7 +1397,11 @@ export class Scene {
     const extra = Math.max(0, used - attributed);
     b.shown = lerp(b.shown, extra * b.dpb, 0.08);
     const untracked = Math.max(0, Math.round(instRunning ?? 0) - trackedRunning);
-    if (untracked > 0) {
+    // The engine's running count arrives on ticks (0.1-0.5 s) while proxy events land at once, so the two
+    // disagree briefly around every admission and completion: only a gap that persists is unproxied work.
+    if (untracked === 0) b.untrackedSince = null;
+    else b.untrackedSince ??= this.t;
+    if (untracked > 0 && this.t - (b.untrackedSince ?? this.t) >= UNTRACKED_HOLD_S) {
       // Engine reports running requests that bypassed the proxy: draw one colony per untracked request,
       // dividing the unattributed KV evenly among them so live engine activity is visible on the plate.
       const count = Math.min(untracked, 64);
